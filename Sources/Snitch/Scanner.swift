@@ -21,6 +21,13 @@ enum Scanner {
             let args = LibProc.arguments(pid)
             let cwd = LibProc.cwd(pid)
             let info = Naming.describe(name: b.name, args: args, cwd: cwd, ports: ports)
+            let hint = b.name == "ControlCenter" ? "To free ports 5000/7000: System Settings → General → AirDrop & Handoff → AirPlay Receiver" : nil
+
+            // Like the original Snitch: skip apps and daemons launched from `/` (Chrome's
+            // debug port, Figma's agent) and macOS services, unless there's something
+            // actionable to say about them.
+            let isSystem = isSystemProcess(args.first)
+            guard hint != nil || (!isSystem && cwd != "/") else { continue }
 
             var memory = LibProc.footprint(pid)
             for d in descendants(of: pid, in: children) { memory += LibProc.footprint(d) }
@@ -32,8 +39,8 @@ enum Scanner {
                 exposed: endpoints.contains(where: \.isExposed),
                 kind: info.kind, isProject: info.isProject, memory: memory,
                 startedAt: Date(timeIntervalSince1970: TimeInterval(b.startTime)),
-                isSystem: isSystemProcess(args.first),
-                hint: b.name == "ControlCenter" ? "To free ports 5000/7000: System Settings → General → AirDrop & Handoff → AirPlay Receiver" : nil
+                isSystem: isSystem,
+                hint: hint
             ))
         }
         return items.sorted {
@@ -56,22 +63,5 @@ enum Scanner {
             stack.append(contentsOf: children[next] ?? [])
         }
         return out
-    }
-
-    // MARK: Memory pressure
-
-    enum Pressure: String {
-        case normal = "Normal", warning = "Getting tight", critical = "Very high"
-    }
-
-    static func memoryPressure() -> Pressure {
-        var level: Int32 = 1
-        var size = MemoryLayout<Int32>.size
-        sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
-        switch level {
-        case 4: return .critical
-        case 2: return .warning
-        default: return .normal
-        }
     }
 }

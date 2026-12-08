@@ -22,11 +22,11 @@ If you get stuck installing because it's not notarised by Apple (I don't have an
 
 ## What Snitch does
 
-- **🐀 in your menu bar**, optionally with total memory (right-click → Show Memory in Menu Bar)
+- **🐀 3 in your menu bar**: how many things are listening, optionally with total memory (right-click → Show Memory in Menu Bar)
 - **Friendly names**: "Next.js · my-app" instead of "node, PID 4821"
-- **Memory per server** (including its child processes), plus a Mac memory pressure light
-- **Open** a server in your browser, copy its URL, show its folder in Finder, or open it in Cursor / VS Code / Zed
-- **Stop** a server safely: asks first, tries a graceful shutdown, force-quits only if needed, and also stops the `npm run dev` wrapper so it doesn't restart
+- **Memory per server** (including its child processes)
+- **Click a row** to open it in your browser; right-click to copy its URL, show its folder in Finder, or open it in Cursor / VS Code / Zed
+- **Kill** a server with one click on ✕: tries a graceful shutdown first, force-quits only if needed, and also stops the `npm run dev` wrapper so it doesn't restart
 - **Network warning** when a server is visible to everyone on your Wi-Fi
 - **"Forgotten?" nudge** for servers that have been running 8+ hours
 - Optional notifications when a server starts or uses over 2 GB

@@ -5,10 +5,10 @@ import UserNotifications
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var items: [ServerItem] = []
-    @Published private(set) var pressure: Scanner.Pressure = .normal
     @Published var message: String?
     @Published private(set) var stopping: Set<pid_t> = []
     @Published private(set) var hasScanned = false
+    @Published private(set) var scanning = false
 
     @AppStorage("showMemoryInMenuBar") var showMemoryInMenuBar = false { didSet { onChange?() } }
     @AppStorage("notifyOnNewServer") var notifyOnNewServer = false
@@ -17,10 +17,8 @@ final class Store: ObservableObject {
 
     private var knownPids: Set<pid_t> = []
     private var notifiedHogs: Set<pid_t> = []
-    private var scanning = false
 
     var projects: [ServerItem] { items.filter(\.isProject) }
-    var others: [ServerItem] { items.filter { !$0.isProject } }
     var projectMemory: UInt64 { projects.reduce(0) { $0 + $1.memory } }
 
     func refresh() {
@@ -28,19 +26,17 @@ final class Store: ObservableObject {
         scanning = true
         Task.detached(priority: .utility) {
             let result = Scanner.scan()
-            let pressure = Scanner.memoryPressure()
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.scanning = false
-                self.apply(result, pressure: pressure)
+                self.apply(result)
             }
         }
     }
 
-    private func apply(_ result: [ServerItem], pressure: Scanner.Pressure) {
+    private func apply(_ result: [ServerItem]) {
         let isFirst = !hasScanned
         if result != items { items = result }
-        if pressure != self.pressure { self.pressure = pressure }
         hasScanned = true
         stopping = stopping.filter { pid in result.contains { $0.pid == pid } }
 
@@ -64,13 +60,10 @@ final class Store: ObservableObject {
         stopping.insert(item.pid)
         Task {
             let ok = await Killer.stop(pid: item.pid, expectedStart: item.startTime)
-            if !ok { flash("Couldn't stop \(item.title). Try again."); stopping.remove(item.pid) }
+            if ok { flash("Killed PID \(item.pid)") }
+            else { flash("Couldn't kill PID \(item.pid). Try again."); stopping.remove(item.pid) }
             refresh()
         }
-    }
-
-    func stopAllProjects() {
-        for item in projects { stop(item) }
     }
 
     func open(_ item: ServerItem, port: Int? = nil) {
@@ -116,8 +109,8 @@ final class Store: ObservableObject {
     }
 
     var menuBarTitle: String {
-        if showMemoryInMenuBar && !projects.isEmpty { return "🐀 \(Format.bytes(projectMemory))" }
-        return "🐀"
+        if showMemoryInMenuBar && !projects.isEmpty { return "🐀 \(items.count) · \(Format.bytes(projectMemory))" }
+        return "🐀 \(items.count)"
     }
 }
 

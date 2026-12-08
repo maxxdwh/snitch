@@ -32,9 +32,12 @@ enum Naming {
 
     static func describe(name: String, args: [String], cwd: String?, ports: [Int]) -> (title: String, framework: String?, folder: String?, kind: ServerKind, isProject: Bool) {
         var tokens = Set<String>()
-        for arg in args.prefix(8) {
+        for (i, arg) in args.prefix(8).enumerated() {
             let first = arg.split(separator: " ").first.map(String.init) ?? arg
             let base = (first as NSString).lastPathComponent.lowercased()
+            // `serve` as a bare subcommand (`opencode serve`, `browse serve`) isn't the static
+            // `serve` package; only count it when it's the program itself.
+            if base == "serve" && i > 0 && !first.contains("/") { continue }
             tokens.insert(base)
             tokens.insert((base as NSString).deletingPathExtension)   // astro.mjs -> astro
         }
@@ -59,7 +62,9 @@ enum Naming {
         if let cwd, cwd != "/", cwd != home {
             folder = (cwd as NSString).lastPathComponent
         }
-        let underSystem = cwd.map { c in systemPrefixes.contains(where: { c.hasPrefix($0) }) || c.contains("/Library/") } ?? true
+        // Temp folders live under /private but are still things you started yourself.
+        let isTemp = cwd.map { $0.hasPrefix("/private/tmp/") || $0.hasPrefix("/private/var/folders/") } ?? false
+        let underSystem = !isTemp && (cwd.map { c in systemPrefixes.contains(where: { c.hasPrefix($0) }) || c.contains("/Library/") } ?? true)
         let hasRealFolder = folder != nil && !underSystem
         // Ephemeral-port-only helpers (editors, MCP servers, agents) aren't "your servers".
         let onlyEphemeral = !ports.isEmpty && ports.allSatisfy { $0 >= 49152 }
