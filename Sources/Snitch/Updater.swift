@@ -19,13 +19,18 @@ enum Updater {
     @MainActor static func check(manual: Bool) async {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastCheckKey)
         do {
-            var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/releases/latest")!)
+            // Ask github.com, not api.github.com: the API rate-limits unauthenticated callers
+            // per IP (shared office/café networks hit it fast). `/releases/latest` redirects to
+            // `/releases/tag/vX.Y.Z`, which is all we need.
+            var req = URLRequest(url: URL(string: "https://github.com/\(repo)/releases/latest")!)
+            req.httpMethod = "HEAD"
             req.timeoutInterval = 10
-            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, _) = try await URLSession.shared.data(for: req)
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let tag = json["tag_name"] as? String else { throw URLError(.badServerResponse) }
-            let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            let (_, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let page = http.url, page.pathComponents.dropLast().last == "tag" else {
+                throw URLError(.badServerResponse)
+            }
+            let latest = page.lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
 
             if isNewer(latest, than: currentVersion) {
                 let alert = NSAlert()
@@ -35,8 +40,7 @@ enum Updater {
                 alert.addButton(withTitle: "Later")
                 NSApp.activate(ignoringOtherApps: true)
                 if alert.runModal() == .alertFirstButtonReturn {
-                    let page = (json["html_url"] as? String).flatMap(URL.init(string:))
-                    NSWorkspace.shared.open(page ?? URL(string: "https://github.com/\(repo)/releases/latest")!)
+                    NSWorkspace.shared.open(page)
                 }
             } else if manual {
                 let alert = NSAlert()
@@ -49,7 +53,7 @@ enum Updater {
             guard manual else { return }
             let alert = NSAlert()
             alert.messageText = "Couldn't check for updates"
-            alert.informativeText = "Check your internet connection and try again."
+            alert.informativeText = "GitHub didn't answer. Check your internet connection, or try again in a little while."
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }

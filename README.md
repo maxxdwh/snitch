@@ -34,7 +34,7 @@ If you get stuck installing because it's not notarised by Apple (I don't have an
 
 ## Updates
 
-Snitch checks GitHub Releases once a day and tells you when a new version is out (right-click → `Check for Updates…` to check now). Because the app isn't notarised it can't replace itself, so you download the new DMG and drag it over the old one.
+Snitch checks GitHub Releases once a day (via github.com, so no API rate limits) and tells you when a new version is out (right-click → `Check for Updates…` to check now). Because the app isn't notarised it can't replace itself, so you download the new DMG and drag it over the old one.
 
 ## Building from source
 
