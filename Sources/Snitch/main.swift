@@ -27,9 +27,11 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLi
         store.refresh()
         let deadline = Date().addingTimeInterval(3)
         while !store.hasScanned && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
-                let host = NSHostingView(rootView: PopoverView(store: store).background(Color(nsColor: .windowBackgroundColor)))
+        let host = NSHostingView(rootView: PopoverView(store: store).background(.regularMaterial))
         host.frame = NSRect(origin: .zero, size: host.fittingSize)
         let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        if CommandLine.arguments.contains("--dark") { win.appearance = NSAppearance(named: .darkAqua) }
+        if CommandLine.arguments.contains("--light") { win.appearance = NSAppearance(named: .aqua) }
         win.contentView = host
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
@@ -69,17 +71,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onChange = { [weak self] in self?.updateTitle() }
         updateTitle()
         store.refresh()
-        schedule(interval: 15)
+        schedule(interval: 4)
 
         hotkey = Hotkey { [weak self] in self?.togglePopover() }
         Updater.checkInBackgroundIfDue()
 
         NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: popover, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.schedule(interval: 15) }
+            MainActor.assumeIsolated { self?.schedule(interval: 4) }
         }
     }
 
-    /// Fast while the popover is open, lazy in the background (saves battery).
+    /// Fast while the popover is open, slower in the background (keeps the menu bar count fresh).
     func schedule(interval: TimeInterval) {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in

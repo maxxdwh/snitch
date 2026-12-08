@@ -5,125 +5,164 @@ import SwiftUI
 // in tiny ObservableObjects held with `@StateObject` (which is not a macro).
 final class Flag: ObservableObject {
     @Published var on = false
-    /// Turns on, then back off after `seconds` (used for two-step "Stop?" confirmation).
-    func pulse(_ seconds: Double = 3) {
-        on = true
-        Task { @MainActor in try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); self.on = false }
+}
+
+/// Layout and fills modelled on System Settings' grouped lists. Everything uses semantic
+/// colors, so it follows the system light/dark setting on top of the popover's material.
+/// Per the HIG, Liquid Glass is kept to controls (the refresh button), not the content rows.
+enum Style {
+    static let groupShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    static let groupFill = Color.primary.opacity(0.045)
+    static let rowPadding: CGFloat = 10
+    static let iconSize: CGFloat = 26
+    static let iconSpacing: CGFloat = 10
+    /// Separators start under the text, not under the icon, like Settings.
+    static let separatorInset: CGFloat = rowPadding + iconSize + iconSpacing
+}
+
+extension View {
+    /// Glass button on macOS 26+, a bordered circle before that.
+    @ViewBuilder func glassButtonChrome() -> some View {
+        if #available(macOS 26, *) {
+            self.buttonStyle(.glass).buttonBorderShape(.circle)
+        } else {
+            self.buttonStyle(.plain)
+                .background(Color.primary.opacity(0.06), in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.1)))
+        }
     }
 }
 
 struct PopoverView: View {
     @ObservedObject var store: Store
-    @StateObject private var othersOpen = Flag()
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             header
-            Divider()
-            content
-            Divider()
-            footer
+            if let message = store.message {
+                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(2).padding(.top, 8).padding(.horizontal, 4)
+            }
+            content.padding(.top, 12)
         }
-        .frame(width: 380)
+        .padding(12)
+        .frame(width: 375, alignment: .leading)
     }
 
     private var header: some View {
-        HStack {
-            Text("🐀 Snitch").font(.headline)
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("🐀 Snitch").font(.system(size: 15, weight: .semibold))
+                Text("\(store.items.count) active \(store.items.count == 1 ? "command" : "commands")")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
             Spacer()
+            RefreshButton(spinning: store.scanning) { store.refresh() }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var content: some View {
-        let projects = store.projects
-        let others = store.others
-        let searching = false
-
         if !store.hasScanned {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 90)
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 60)
         } else if store.items.isEmpty {
-            EmptyState(symbol: "checkmark.circle", title: "Nothing is running on localhost", detail: "Start your project and it will show up here.")
+            Text("Nothing is running on localhost.")
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(16)
+                .background(Style.groupFill, in: Style.groupShape)
         } else {
+            let projects = store.items.filter(\.isProject)
+            let others = store.items.filter { !$0.isProject }
             ScrollView {
-                LazyVStack(spacing: 2) {
-                    if store.projects.isEmpty && !searching {
-                        EmptyState(symbol: "checkmark.circle", title: "No project servers running", detail: "Start your project and it will show up here.")
+                VStack(alignment: .leading, spacing: 14) {
+                    if !projects.isEmpty {
+                        GroupSection(title: "Your sites", note: "Click one to open it in your browser.", items: projects, store: store, collapsible: false)
                     }
-                    ForEach(projects) { RowView(item: $0, store: store) }
                     if !others.isEmpty {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.15)) { othersOpen.on.toggle() }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.right").rotationEffect(.degrees(othersOpen.on || searching ? 90 : 0)).font(.caption2.weight(.semibold))
-                                Text("Apps & system (\(others.count))").font(.caption.weight(.medium))
-                                Spacer()
-                            }
-                            .foregroundStyle(.secondary).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain).padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
-                        .accessibilityLabel("Apps and system, \(others.count) items")
-                        if othersOpen.on || searching {
-                            ForEach(others) { RowView(item: $0, store: store) }
-                        }
+                        GroupSection(title: "Background helpers", note: "Used by apps like Claude Code. Closing one may quit that app.", items: others, store: store, collapsible: true)
                     }
                 }
-                .padding(6)
             }
-            .frame(maxHeight: 380)
+            .frame(maxHeight: 520)
             .fixedSize(horizontal: false, vertical: true)
         }
     }
-
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Circle().fill(pressureColor).frame(width: 8, height: 8).accessibilityHidden(true)
-            if let message = store.message {
-                Text(message).font(.caption).lineLimit(1)
-            } else {
-                Text("Mac memory: \(store.pressure.rawValue)").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if store.projects.count >= 2 { StopAllButton(store: store) }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-    }
-
-    private var pressureColor: Color {
-        switch store.pressure {
-        case .normal: return .green
-        case .warning: return .orange
-        case .critical: return .red
-        }
-    }
 }
 
-struct EmptyState: View {
-    let symbol: String, title: String, detail: String
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 24)).foregroundStyle(.secondary)
-            Text(title).font(.callout.weight(.medium))
-            Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, minHeight: 110).padding(.horizontal, 20)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct StopAllButton: View {
+/// A titled, rounded group of rows with inset separators (System Settings style).
+struct GroupSection: View {
+    let title: String
+    let note: String
+    let items: [ServerItem]
     let store: Store
-    @StateObject private var confirming = Flag()
+    let collapsible: Bool
+    /// Collapsible groups start closed; the choice sticks while Snitch is running.
+    @StateObject private var expanded = Flag()
+
+    private var isOpen: Bool { !collapsible || expanded.on }
+
     var body: some View {
-        Button(confirming.on ? "Stop \(store.projects.count) servers?" : "Stop all") {
-            if confirming.on { store.stopAllProjects(); confirming.on = false }
-            else { confirming.pulse() }
+        VStack(alignment: .leading, spacing: 6) {
+            if collapsible {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { expanded.on.toggle() }
+                } label: { header.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(items.count) items")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            } else {
+                header
+            }
+            if isOpen { rows.transition(.opacity) }
         }
-        .controlSize(.small)
-        .tint(confirming.on ? .red : nil)
-        .buttonStyle(.bordered)
-        .help("Stop every project server")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                if collapsible {
+                    Text("\(items.count)").font(.system(size: 12)).monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                }
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            if isOpen { Text(note).font(.system(size: 11)).foregroundStyle(.tertiary) }
+        }
+        .padding(.leading, 4)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Divider().padding(.leading, Style.separatorInset).padding(.trailing, Style.rowPadding) }
+                RowView(item: item, store: store)
+            }
+        }
+        .background(Style.groupFill, in: Style.groupShape)
+        .clipShape(Style.groupShape)
+    }
+}
+
+struct RefreshButton: View {
+    let spinning: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 12, weight: .medium))
+                .rotationEffect(.degrees(spinning ? 360 : 0))
+                .animation(spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : .default, value: spinning)
+                .frame(width: 22, height: 22)
+                .contentShape(Circle())
+        }
+        .glassButtonChrome()
+        .help("Refresh")
+        .accessibilityLabel("Refresh")
     }
 }
 
@@ -131,75 +170,103 @@ struct RowView: View {
     let item: ServerItem
     let store: Store
     @StateObject private var hover = Flag()
-    @StateObject private var confirming = Flag()
+
+    /// Like the original: any listening port opens, web ports first.
+    private var openPort: Int? { item.webPorts.first ?? item.ports.first }
+    private var stopping: Bool { store.stopping.contains(item.pid) }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: item.kind.symbol)
-                .font(.system(size: 14))
-                .frame(width: 28, height: 28)
-                .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 7))
-                .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: Style.iconSpacing) {
+            icon
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(item.folder ?? item.title)
+                    .font(.system(size: 13))
+                    .lineLimit(1).truncationMode(.middle)
+                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 if let hint = item.hint {
-                    Text(hint).font(.caption2).foregroundStyle(.secondary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(hint).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if item.exposed {
                     Label("Visible to your Wi-Fi network", systemImage: "wifi")
-                        .font(.caption2).foregroundStyle(.orange)
+                        .font(.system(size: 11)).foregroundStyle(.orange)
                         .help("Other devices on this network can reach this server. Fine for apps, worth a look for dev servers.")
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture { if let p = item.webPorts.first { store.open(item, port: p) } }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 4)
+            // Trailing value, like the detail text on a Settings row.
+            Text(Format.bytes(item.memory))
+                .font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
 
-            if item.webPorts.count > 1 {
-                Menu {
-                    ForEach(item.webPorts, id: \.self) { p in Button("Open localhost:\(p)") { store.open(item, port: p) } }
-                } label: { Image(systemName: "arrow.up.right.square") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("Open in browser").accessibilityLabel("Open \(item.title) in browser")
-            } else if let p = item.webPorts.first {
-                Button { store.open(item, port: p) } label: { Image(systemName: "arrow.up.right.square") }
-                    .buttonStyle(.borderless).help("Open localhost:\(p) in browser")
-                    .accessibilityLabel("Open \(item.title) in browser")
-            }
-
-            if !item.isSystem { stopControl }
+            if !item.isSystem { killButton }
         }
-        .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(hover.on ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 8))
-        .onHover { hover.on = $0 }
-        .opacity(store.stopping.contains(item.pid) ? 0.5 : 1)
+        .padding(.horizontal, Style.rowPadding).padding(.vertical, 8)
+        .background(hover.on && openPort != nil ? Color.primary.opacity(0.05) : .clear)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hover.on = inside
+            if openPort != nil { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
+        }
+        .onTapGesture { if let p = openPort { store.open(item, port: p) } }
+        .help(tooltip)
+        .opacity(stopping ? 0.5 : 1)
         .contextMenu { contextMenu }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(openPort != nil ? .isButton : [])
     }
 
-    @ViewBuilder private var stopControl: some View {
-        if store.stopping.contains(item.pid) {
-            ProgressView().controlSize(.small).frame(width: 40)
-        } else if confirming.on {
-            Button("Stop?") { confirming.on = false; store.stop(item) }
-                .controlSize(.small).buttonStyle(.borderedProminent).tint(.red)
-        } else {
-            Button { confirming.pulse() } label: { Image(systemName: "stop.circle") }
-                .buttonStyle(.borderless).help("Stop this server")
-                .accessibilityLabel("Stop \(item.title)")
+    /// A white glyph on a rounded colored tile, like Settings' row icons.
+    private var icon: some View {
+        let (symbol, tint): (String, Color) = item.kind == .database ? ("cylinder.split.1x2", .green)
+            : item.isProject ? ("globe", .blue)
+            : ("gearshape.fill", .gray)
+        return Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: Style.iconSize, height: Style.iconSize)
+            .background(tint.gradient, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 0.5, y: 0.5)
+            .accessibilityHidden(true)
+    }
+
+    private var killButton: some View {
+        Button { store.stop(item) } label: {
+            Group {
+                if stopping { ProgressView().controlSize(.mini) }
+                else { Image(systemName: "xmark.circle.fill").font(.system(size: 15)) }
+            }
+            .foregroundStyle(.tertiary)
+            .frame(width: 20, height: 20)
+            .contentShape(Circle())
         }
+        .buttonStyle(.borderless)
+        .disabled(stopping)
+        .help("Kill PID \(item.pid)")
+        .accessibilityLabel("Kill \(item.folder ?? item.title)")
     }
 
+    /// "Astro • Port 3000 • PID 4821" (port before PID so truncation hides the PID first)
     private var subtitle: String {
-        var parts = [Format.ports(item.ports), Format.bytes(item.memory)]
-        parts.append(item.isForgotten ? "running \(Format.uptime(item.uptime)) — forgotten?" : "up \(Format.uptime(item.uptime))")
-        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+        var bits: [String] = []
+        if item.folder != nil, let f = item.framework { bits.append(f) }
+        if !item.ports.isEmpty { bits.append("Port \(item.ports.map(String.init).joined(separator: ", "))") }
+        bits.append("PID \(item.pid)")
+        if item.isForgotten { bits.append("running \(Format.uptime(item.uptime)) — forgotten?") }
+        return bits.joined(separator: " • ")
+    }
+
+    private var tooltip: String {
+        var lines: [String] = []
+        if let cwd = item.cwd { lines.append(cwd) }
+        lines.append(item.isForgotten ? "Running \(Format.uptime(item.uptime))" : "Up \(Format.uptime(item.uptime))")
+        if let p = openPort { lines.append("Click to open http://localhost:\(p)") }
+        return lines.joined(separator: "\n")
     }
 
     @ViewBuilder private var contextMenu: some View {
-        if let p = item.webPorts.first {
+        if let p = openPort {
             Button("Open in Browser") { store.open(item, port: p) }
             Button("Copy URL") { store.copyURL(p) }
         }
@@ -212,7 +279,7 @@ struct RowView: View {
         }
         if !item.isSystem {
             Divider()
-            Button("Stop", role: .destructive) { store.stop(item) }
+            Button("Kill", role: .destructive) { store.stop(item) }
         }
     }
 }
